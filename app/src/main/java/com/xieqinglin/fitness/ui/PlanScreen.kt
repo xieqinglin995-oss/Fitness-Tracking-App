@@ -49,6 +49,7 @@ import kotlinx.serialization.encodeToString
             }
         }
         Text("计划  ${item.target.summary(item.kind, unit)}", style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        ExerciseGuideButton(item.name, item.kind, enabled = !busy)
         if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
         if (record != null) {
             val actualLabel = if (record.status == ExecutionStatus.DRAFT && record.kindSnapshot == ExerciseKind.STRENGTH)

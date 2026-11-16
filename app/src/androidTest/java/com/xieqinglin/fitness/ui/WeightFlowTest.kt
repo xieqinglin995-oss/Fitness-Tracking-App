@@ -11,6 +11,41 @@ import org.junit.Rule
 import org.junit.Test
 
 class WeightFlowTest {
+    @Test fun exerciseIllustrationSupportsStepsWithoutChangingRecords() {
+        val date = java.time.LocalDate.now().toString()
+        val item = Exercise(name = "死虫式", kind = ExerciseKind.STRENGTH, target = Values(sets = List(3) { SetValue(10) }), note = "左右各10次")
+        val repo = (compose.activity.application as FitnessApplication).repository
+        val before = FitnessData(plans = listOf(DailyPlan(date = date, exercises = listOf(item))))
+        runBlocking { repo.mutate { before } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("开始训练").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("开始训练").performClick()
+        compose.onNodeWithTag("training-list").performScrollToNode(hasText("查看动作示意"))
+        compose.onNodeWithText("查看动作示意").performClick()
+        compose.onNodeWithText("动作示意 · 死虫式").assertExists()
+        if (compose.onAllNodesWithText("暂停示意").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithText("暂停示意").performClick()
+        compose.onNodeWithContentDescription("下一步示意").performClick()
+        compose.onNodeWithContentDescription("上一步示意").assertExists()
+        compose.onNodeWithText("慢速").performClick()
+        compose.onNodeWithText("返回记录").performScrollTo().performClick()
+        compose.onNodeWithTag("training-list").assertExists()
+        org.junit.Assert.assertEquals(before, runBlocking { repo.snapshot() })
+    }
+
+    @Test fun illustrationDoesNotDiscardUnsavedActualInput() {
+        val date = java.time.LocalDate.now().toString()
+        val item = Exercise(name = "跑步", kind = ExerciseKind.DURATION, target = Values(seconds = 1800.0))
+        val repo = (compose.activity.application as FitnessApplication).repository
+        runBlocking { repo.mutate { FitnessData(plans = listOf(DailyPlan(date = date, exercises = listOf(item)))) } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("开始训练").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("填写实际 / 跳过"))
+        compose.onNodeWithText("填写实际 / 跳过").performClick()
+        compose.onNode(hasSetTextAction() and hasText("分钟")).performTextReplacement("28")
+        compose.onAllNodesWithText("查看动作示意").onLast().performScrollTo().performClick()
+        compose.onNodeWithText("动作示意 · 跑步").assertExists()
+        compose.onNodeWithText("返回记录").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText("28")).assertExists()
+        org.junit.Assert.assertTrue(runBlocking { repo.snapshot().executions.isEmpty() })
+    }
     @Test fun bulkCompletionDoesNotReplaceUnfiledTimerWithTargetValues() {
         val date = java.time.LocalDate.now().toString()
         val item = Exercise(name = "计时有氧", kind = ExerciseKind.DURATION, target = Values(seconds = 600.0))

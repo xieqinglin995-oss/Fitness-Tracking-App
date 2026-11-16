@@ -112,6 +112,7 @@ import kotlinx.serialization.encodeToString
                 if (!cue.isNullOrBlank()) Text("固定提示 · $cue", color = MaterialTheme.colorScheme.secondary)
                 if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
                 if (previous != null) Text("上次 ${previous.date} · ${previous.actual.summary(previous.kindSnapshot, unit)}", style = MaterialTheme.typography.bodySmall)
+                ExerciseGuideButton(item.name, item.kind, enabled = !busy)
                 ErrorText(error)
             } }
             if (item.kind == ExerciseKind.STRENGTH) {

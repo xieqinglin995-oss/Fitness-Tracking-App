@@ -38,6 +38,7 @@ data class RestClock(val deadline: Long = 0, val pausedMillis: Long = 0) {
 object ExercisePresets {
     val all = listOf(
         strength("深蹲", 12), strength("俯卧撑", 10), strength("哑铃划船", 12), strength("卧推", 10), strength("弓步蹲", 10),
+        strength("臀桥", 20), strength("死虫式", 10).copy(note = "左右各 10 次"),
         Exercise(name = "平板支撑", kind = ExerciseKind.DURATION, target = Values(seconds = 60.0)),
         Exercise(name = "拉伸", kind = ExerciseKind.DURATION, target = Values(seconds = 600.0)),
         Exercise(name = "跳绳", kind = ExerciseKind.DURATION, target = Values(seconds = 600.0)),

@@ -218,6 +218,7 @@ import java.time.LocalDate
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ExerciseKind.entries.forEach { type -> FilterChip(kind == type, { kindName = type.name }, label = { Text(type.label) }) }
         }
+        ExerciseGuideButton(name, kind, enabled = !busy)
         ValuesFields(kind, unit, draft) { draftText = fitnessJson.encodeToString(it); error = null }
         OutlinedTextField(note, { note = it }, label = { Text("备注（可选）") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
         ErrorText(error)
@@ -252,6 +253,7 @@ import java.time.LocalDate
         dirty = draft != ValuesDraft.from(existing?.actual ?: item.target, unit) || status != (existing?.status ?: ExecutionStatus.DRAFT) || reason != existing?.skipReason.orEmpty() || executionNote != existing?.note.orEmpty()) {
         Text("训练归属日期：$date", style = MaterialTheme.typography.titleSmall)
         Text("计划目标：${item.target.description(item.kind, unit)}", style = MaterialTheme.typography.bodyMedium)
+        ExerciseGuideButton(item.name, item.kind, enabled = !busy)
         if (existing != null && existing.targetSnapshot != item.target) Text("开始记录时目标：${existing.targetSnapshot.description(existing.kindSnapshot, unit)}")
         Text(if (existing == null) "下方实际值默认使用计划目标，请核对或修改，再明确选择状态。" else "实际与目标分别保存，可修正或撤销完成状态。", style = MaterialTheme.typography.bodySmall)
         if (existing == null && previous != null) {
