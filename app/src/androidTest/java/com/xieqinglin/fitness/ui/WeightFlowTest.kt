@@ -11,6 +11,102 @@ import org.junit.Rule
 import org.junit.Test
 
 class WeightFlowTest {
+    private fun captureV14(name: String) {
+        compose.waitForIdle()
+        // UiAutomation captures SurfaceFlinger; allow the rendered frame to catch up with layout.
+        Thread.sleep(250)
+        val directory = java.io.File(compose.activity.getExternalFilesDir(null), "v14-qa").apply { mkdirs() }
+        val bitmap = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        java.io.File(directory, "$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+    @Test fun backfillYesterdayKeepsTodaysWeightAndUsesTheExplicitDate() {
+        val today = java.time.LocalDate.now()
+        val original = WeightEntry(date = today.toString(), grams = 80250)
+        val repo = (compose.activity.application as FitnessApplication).repository
+        runBlocking { repo.mutate { FitnessData(weights = listOf(original)) } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("补录昨天体重").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("补录昨天体重").performScrollTo().performClick()
+        compose.onNodeWithText("记录归属日期：${today.minusDays(1)}").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("体重 · kg")).performTextInput("79.5")
+        captureV14("backfill")
+        compose.onNodeWithText("保存").performClick()
+        compose.waitUntil(10_000) { runBlocking { repo.snapshot().weights.size == 2 } }
+        val weights = runBlocking { repo.snapshot().weights }
+        org.junit.Assert.assertEquals(original, weights.first { it.date == today.toString() })
+        org.junit.Assert.assertEquals(79500L, weights.first { it.date == today.minusDays(1).toString() }.grams)
+    }
+
+    @Test fun eachSideIsSavedIndependentlyAndSurvivesActivityRecreation() {
+        val date = java.time.LocalDate.now().toString()
+        val values = Values(sets = listOf(SetValue(10, id = "a", rightReps = 8, loadMode = LoadMode.BODYWEIGHT), SetValue(10, id = "b", rightReps = 10)), repetitionMode = RepetitionMode.EACH_SIDE)
+        val item = Exercise(name = "死虫式", kind = ExerciseKind.STRENGTH, target = values)
+        val repo = (compose.activity.application as FitnessApplication).repository
+        runBlocking { repo.mutate { FitnessData(plans = listOf(DailyPlan(date = date, exercises = listOf(item)))) } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("开始训练").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("开始训练").performClick()
+        compose.onNodeWithTag("training-list").performScrollToNode(hasContentDescription("确认第1组左侧"))
+        compose.onNodeWithContentDescription("确认第1组左侧").performClick()
+        compose.waitUntil(10_000) { runBlocking { repo.snapshot().execution(item.id)?.leftCompletedSetIds == listOf("a") } }
+        org.junit.Assert.assertTrue(runBlocking { repo.snapshot().execution(item.id)!!.completedSets.isEmpty() })
+        captureV14("sides")
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("training-list").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("training-list").performScrollToNode(hasContentDescription("确认第1组左侧"))
+        compose.onNodeWithContentDescription("确认第1组左侧").assertIsOn()
+        compose.onNodeWithContentDescription("确认第1组右侧").assertIsOff().performClick()
+        compose.waitUntil(10_000) { runBlocking { repo.snapshot().execution(item.id)?.completedSets == listOf(0) } }
+        val actual = runBlocking { repo.snapshot().execution(item.id)!! }
+        org.junit.Assert.assertEquals(8, actual.actual.sets[0].rightReps)
+        org.junit.Assert.assertEquals(ExecutionStatus.DRAFT, actual.status)
+    }
+
+    @Test fun choosingBodyweightLeavesThePlanAndUnspecifiedOldLoadUnchanged() {
+        val date = java.time.LocalDate.now().toString()
+        val item = Exercise(name = "深蹲", kind = ExerciseKind.STRENGTH, target = Values(sets = listOf(SetValue(12))))
+        val repo = (compose.activity.application as FitnessApplication).repository
+        runBlocking { repo.mutate { FitnessData(plans = listOf(DailyPlan(date = date, exercises = listOf(item)))) } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("开始训练").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("开始训练").performClick()
+        compose.onNodeWithTag("training-list").performScrollToNode(hasText("计数与自重方式"))
+        compose.onNodeWithText("计数与自重方式").performClick()
+        compose.onNodeWithText("全部设为自重").performScrollTo().performClick()
+        compose.onNodeWithText("确认保存").performScrollTo().performClick()
+        compose.waitUntil(10_000) { runBlocking { repo.snapshot().execution(item.id) != null } }
+        val data = runBlocking { repo.snapshot() }
+        org.junit.Assert.assertEquals(item.target, data.plan(date)!!.exercises.single().target)
+        org.junit.Assert.assertNull(data.execution(item.id)!!.actual.sets.single().loadGrams)
+        org.junit.Assert.assertEquals(LoadMode.BODYWEIGHT, data.execution(item.id)!!.actual.sets.single().loadMode)
+        compose.onNodeWithTag("training-list").performScrollToNode(hasText("1组 · 自重 ▾"))
+        compose.onNodeWithText("1组 · 自重 ▾").assertExists()
+        captureV14("bodyweight")
+    }
+
+    @Test fun combinedWeekPreviewKeepsTheStartedDayAndGeneratesBothTemplatesAndRest() {
+        val today = java.time.LocalDate.now()
+        val run = Exercise(name = "跑步", kind = ExerciseKind.DURATION, target = Values(seconds = 1800.0))
+        val strength = Exercise(name = "深蹲", kind = ExerciseKind.STRENGTH, target = Values(sets = listOf(SetValue(12))))
+        val templates = listOf(WorkoutTemplate(name = "有氧模板", exercises = listOf(run)), WorkoutTemplate(name = "力量模板", exercises = listOf(strength)))
+        val originalPlan = DailyPlan(date = today.toString(), exercises = listOf(run))
+        val actual = Execution(date = today.toString(), exerciseId = run.id, nameSnapshot = run.name, kindSnapshot = run.kind, targetSnapshot = run.target, actual = run.target, status = ExecutionStatus.DONE)
+        val repo = (compose.activity.application as FitnessApplication).repository
+        runBlocking { repo.mutate { FitnessData(plans = listOf(originalPlan), executions = listOf(actual), templates = templates) } }
+        compose.onNodeWithText("计划").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("组合周排期").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("组合周排期").performScrollTo().performClick()
+        compose.onNodeWithText("套用跑步＋力量交替示例").performScrollTo().performClick()
+        compose.onNodeWithText("预览组合日期").performScrollTo().performClick()
+        compose.onNodeWithText("确认生成组合周计划").performScrollTo()
+        captureV14("weekly-preview")
+        compose.onNodeWithText("确认生成组合周计划").performClick()
+        compose.waitUntil(10_000) { runBlocking { repo.snapshot().plans.size == 14 } }
+        val data = runBlocking { repo.snapshot() }
+        org.junit.Assert.assertEquals(originalPlan, data.plan(today.toString()))
+        org.junit.Assert.assertEquals(actual, data.executions.single())
+        org.junit.Assert.assertEquals(2, data.plans.count { it.rest })
+        org.junit.Assert.assertTrue(data.plans.any { it.name == "力量模板" })
+        org.junit.Assert.assertTrue(data.plans.any { it.name == "有氧模板" })
+    }
     @Test fun exerciseIllustrationSupportsStepsWithoutChangingRecords() {
         val date = java.time.LocalDate.now().toString()
         val item = Exercise(name = "死虫式", kind = ExerciseKind.STRENGTH, target = Values(sets = List(3) { SetValue(10) }), note = "左右各10次")
@@ -148,6 +244,8 @@ class WeightFlowTest {
 
     @Before fun clearTestData() = runBlocking {
         (compose.activity.application as FitnessApplication).repository.mutate { FitnessData() }
+        val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[com.xieqinglin.fitness.presentation.FitnessViewModel::class.java]
+        compose.runOnUiThread { vm.cancelRest(); vm.clearActivity() }
     }
 
     @Test fun recordsWeightAndRecreatesActivityWithoutLosingIt() {

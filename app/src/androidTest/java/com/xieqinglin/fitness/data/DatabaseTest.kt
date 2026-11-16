@@ -20,6 +20,28 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DatabaseTest {
+    @Test fun bilateralProgressSurvivesBackupRestoreAndSkipClearsBothSides() = runBlocking {
+        val values = Values(sets = listOf(SetValue(10, id = "a", rightReps = 8, loadMode = LoadMode.BODYWEIGHT), SetValue(10, id = "b", rightReps = 10)), repetitionMode = RepetitionMode.EACH_SIDE)
+        val item = Exercise(name = "死虫式", kind = ExerciseKind.STRENGTH, target = values)
+        val date = "2026-01-01"
+        repo.saveExercise(date, item)
+        repo.saveExecution(date, item, values, ExecutionStatus.DRAFT, "", leftIds = listOf("a"))
+        val partial = repo.snapshot()
+        assertTrue(partial.execution(item.id)!!.completedSets.isEmpty())
+        val backup = BackupCodec.encode(partial)
+        repo.restore(backup)
+        assertEquals(partial, repo.snapshot())
+        repo.saveExecution(date, item, values, ExecutionStatus.DRAFT, "", rightIds = listOf("a"))
+        assertEquals(listOf(0), repo.snapshot().execution(item.id)!!.completedSets)
+        val corrected = values.copy(sets = values.sets.map { if (it.id == "a") it.copy(rightReps = 9) else it })
+        repo.saveExecution(date, item, corrected, ExecutionStatus.DRAFT, "")
+        val correction = repo.snapshot().execution(item.id)!!
+        assertEquals(listOf("a"), correction.leftCompletedSetIds)
+        assertTrue(correction.rightCompletedSetIds.isEmpty()); assertTrue(correction.completedSets.isEmpty())
+        repo.saveExecution(date, item, values, ExecutionStatus.SKIPPED, "")
+        val skipped = repo.snapshot().execution(item.id)!!
+        assertTrue(skipped.leftCompletedSetIds.isEmpty()); assertTrue(skipped.rightCompletedSetIds.isEmpty()); assertTrue(skipped.completedSets.isEmpty())
+    }
     private lateinit var db: FitnessDatabase
     private lateinit var repo: FitnessRepository
     @Before fun setup() {

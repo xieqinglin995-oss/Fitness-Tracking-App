@@ -16,9 +16,11 @@ import kotlinx.serialization.encodeToString
     var newTemplate by rememberSaveable { mutableStateOf(false) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var applyId by rememberSaveable { mutableStateOf<String?>(null) }
+    var weeklyPlan by rememberSaveable { mutableStateOf(false) }
     FormDialog("训练模板", busy, onDismiss) {
         Text("模板只保存目标。应用后生成独立副本，后续修改模板不会影响日期计划。")
         Button(onClick = { newTemplate = true }, enabled = !busy) { Text("＋ 新建模板") }
+        OutlinedButton(onClick = { weeklyPlan = true }, enabled = !busy) { Text("组合周排期") }
         if (data.templates.isEmpty()) EmptyState("还没有模板", "新建常用组合，或将某天计划另存为模板。")
         data.templates.forEach { template ->
             HorizontalDivider()
@@ -32,6 +34,7 @@ import kotlinx.serialization.encodeToString
         }
         TextButton(onClick = onDismiss, enabled = !busy) { Text("关闭") }
     }
+    if (weeklyPlan) WeeklyScheduleDialog(data, vm, busy) { weeklyPlan = false }
     val editing = data.templates.find { it.id == editorId }
     if (newTemplate || editing != null) TemplateEditor(editing, data.settings.loadUnit, busy, { newTemplate = false; editorId = null }) { template ->
         vm.change("模板已保存", { newTemplate = false; editorId = null }) { it.copy(templates = it.templates.filterNot { t -> t.id == template.id } + template) }

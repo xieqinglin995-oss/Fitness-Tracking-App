@@ -38,7 +38,7 @@ data class RestClock(val deadline: Long = 0, val pausedMillis: Long = 0) {
 object ExercisePresets {
     val all = listOf(
         strength("深蹲", 12), strength("俯卧撑", 10), strength("哑铃划船", 12), strength("卧推", 10), strength("弓步蹲", 10),
-        strength("臀桥", 20), strength("死虫式", 10).copy(note = "左右各 10 次"),
+        strength("臀桥", 20), strength("死虫式", 10).let { it.copy(target = it.target.copy(repetitionMode = RepetitionMode.EACH_SIDE, sets = it.target.sets.map { set -> set.copy(rightReps = 10) }), note = "左右各 10 次") },
         Exercise(name = "平板支撑", kind = ExerciseKind.DURATION, target = Values(seconds = 60.0)),
         Exercise(name = "拉伸", kind = ExerciseKind.DURATION, target = Values(seconds = 600.0)),
         Exercise(name = "跳绳", kind = ExerciseKind.DURATION, target = Values(seconds = 600.0)),
@@ -46,5 +46,6 @@ object ExercisePresets {
         Exercise(name = "跑步", kind = ExerciseKind.DISTANCE, target = Values(kilometers = 3.0)),
         Exercise(name = "骑行", kind = ExerciseKind.DISTANCE, target = Values(kilometers = 5.0)),
     )
-    private fun strength(name: String, reps: Int) = Exercise(name = name, kind = ExerciseKind.STRENGTH, target = Values(sets = List(3) { SetValue(reps) }))
+    private fun strength(name: String, reps: Int) = Exercise(name = name, kind = ExerciseKind.STRENGTH,
+        target = Values(sets = List(3) { SetValue(reps, loadMode = if (name in listOf("深蹲", "俯卧撑", "臀桥", "死虫式", "弓步蹲")) LoadMode.BODYWEIGHT else LoadMode.UNSPECIFIED) }))
 }

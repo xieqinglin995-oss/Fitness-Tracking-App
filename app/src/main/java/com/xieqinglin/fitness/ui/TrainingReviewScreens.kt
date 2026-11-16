@@ -31,6 +31,7 @@ import java.time.LocalDate
     FormDialog("本次训练 · $date", busy, onDismiss, dirty = note != data.settings.sessions.find { it.date == date }?.note.orEmpty()) {
         Text("完成 $done 项 · 跳过 $skipped 项 · 未完成 $pending 项", style = MaterialTheme.typography.titleMedium)
         Text("已确认 ${review.sets} 组；有氧 ${formatNumber(review.kilometers)} km · ${durationInput(review.seconds)} 分:秒")
+        records.filter { it.sideProgressLabel().isNotBlank() }.forEach { Text("${it.nameSnapshot} · ${it.sideProgressLabel()}", style = MaterialTheme.typography.bodySmall) }
         Text("未完成内容会保留原状态。结束不会自动确认剩余组。", style = MaterialTheme.typography.bodySmall)
         if (unfiledClock) Text("还有运动计时未核对。请返回动作暂停、填入用时并保存，或明确清除计时后再结束。", color = MaterialTheme.colorScheme.error)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -168,9 +169,10 @@ import java.time.LocalDate
                 Column {
                     Text("${record.date} · ${record.nameSnapshot}", style = MaterialTheme.typography.titleMedium)
                     Text(when (record.status) { ExecutionStatus.DONE -> "已完成"; ExecutionStatus.SKIPPED -> "已跳过"; else -> "草稿 / 进行中" })
-                    if (record.kindSnapshot == ExerciseKind.STRENGTH) Text("已确认 ${record.completedSets.size}/${record.actual.sets.size} 组 · " + record.completedSets.joinToString("、") { i -> "${record.actual.sets[i].reps}次" })
+                    if (record.kindSnapshot == ExerciseKind.STRENGTH) Text("已确认 ${record.completedSets.size}/${record.actual.sets.size} 组 · " + record.completedSets.joinToString("、") { i -> record.actual.sets[i].countLabel(record.actual.repetitionMode) })
                     else Text(record.actual.summary(record.kindSnapshot, data.settings.loadUnit) + record.actual.pace()?.let { " · $it" }.orEmpty())
                     if (record.note.isNotBlank()) Text(record.note, style = MaterialTheme.typography.bodySmall)
+                    if (record.sideProgressLabel().isNotBlank()) Text(record.sideProgressLabel(), style = MaterialTheme.typography.bodySmall)
                     FlowRow { TextButton(onClick = { onDate(record.date); onDismiss() }) { Text("查看当天") }
                         TextButton(onClick = { selected = record.exerciseId }) { Text("动作提示与归集") }
                         data.item(record.exerciseId)?.definitionId?.let { id -> TextButton(onClick = { definitionFilter = id; query = "" }) { Text("只看此动作") } }
@@ -210,10 +212,10 @@ import java.time.LocalDate
 @Composable fun UpdateBatchDialog(data: FitnessData, date: String, vm: FitnessViewModel, busy: Boolean, onDismiss: () -> Unit) {
     val source = data.settings.sources.find { it.date == date } ?: return
     var templateId by rememberSaveable { mutableStateOf(source.templateId) }
-    val candidates = data.settings.sources.filter { it.batchId == source.batchId && it.date >= LocalDate.now().toString() && data.plan(it.date) != null }.sortedBy { it.date }
+    val candidates = data.settings.sources.filter { it.batchId == source.batchId && it.templateId == source.templateId && it.templateId != WeeklySchedules.REST && it.date >= LocalDate.now().toString() && data.plan(it.date) != null }.sortedBy { it.date }
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
     FormDialog("更新未来计划目标", busy, onDismiss) {
-        Text("只更新本批次中你选中的未来未开始日期。已经有实际记录的日期保留，过去日期不变。", style = MaterialTheme.typography.bodySmall)
+        Text("只更新本批次、同一来源模板中选中的未来未开始日期。其他模板、休息日、已有实际和过去日期均保留。", style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { data.templates.forEach { template -> FilterChip(templateId == template.id, { templateId = template.id }, label = { Text(template.name) }) } }
         data.templates.find { it.id == templateId }?.let { template -> Text("新目标：" + template.exercises.joinToString("；") { "${it.name} ${it.target.summary(it.kind, data.settings.loadUnit)}" }, style = MaterialTheme.typography.bodySmall) }
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) { items(candidates, key = { it.date }) { candidate ->

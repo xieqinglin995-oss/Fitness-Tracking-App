@@ -58,7 +58,13 @@ import java.time.LocalDate
     fun use(input: WeightInput) { unitName = input.unit.name; number = input.text; exactGrams = input.exactGrams; selectionStart = 0; selectionEnd = number.length; error = null }
     FormDialog(if (original == null) "记录体重" else "编辑体重", busy, onDismiss, dirty = dirty) {
         LaunchedEffect(Unit) { focus.requestFocus(); keyboard?.show() }
-        Text(if (date == LocalDate.now().toString()) "今天 · $date" else date, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("记录归属日期：$date" + if (date == LocalDate.now().toString()) " · 今天" else "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (original == null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0L to "今天", 1L to "昨天", 2L to "前天").forEach { (offset, label) ->
+                FilterChip(date == LocalDate.now().minusDays(offset).toString(), { date = LocalDate.now().minusDays(offset).toString(); error = null }, enabled = !busy, label = { Text(label) })
+            }
+        }
+        if (original == null && data.weights.any { it.date == date }) Text("该日已有记录；保存前会再次要求确认覆盖。", style = MaterialTheme.typography.bodySmall)
         UnitSelector(unit, !busy) { next ->
             try {
                 val converted = WeightInput(number, unit, exactGrams).switchTo(next)
@@ -107,6 +113,8 @@ import java.time.LocalDate
     val minutes: String = "", val km: String = "",
     val ids: List<String> = emptyList(), val exactLoads: List<Long?> = emptyList(),
     val exactSeconds: Double? = null,
+    val repetitionMode: RepetitionMode = RepetitionMode.TOTAL, val rightReps: List<String> = emptyList(),
+    val loadModes: List<LoadMode> = emptyList(),
 ) {
     fun parse(kind: ExerciseKind, unit: WeightUnit, actual: Boolean): Values {
         val value = when (kind) {
@@ -116,8 +124,14 @@ import java.time.LocalDate
                 val load = loads[i].takeIf { it.isNotBlank() }?.let { text ->
                     exactLoads.getOrNull(i)?.takeIf { formatWeight(it, unit) == text } ?: Rules.weight(text, unit, true)
                 }
-                SetValue(count, load, rowIds()[i])
-            })
+                val right = if (repetitionMode == RepetitionMode.EACH_SIDE) {
+                    val textRight = right(i)
+                    require(Regex("[0-9]+").matches(textRight) || (actual && textRight.isBlank())) { "第 ${i + 1} 组右侧次数须为整数" }
+                    if (actual && textRight.isBlank()) 0 else textRight.toIntOrNull().also { require(it != null) { "右侧次数过大" } }
+                } else null
+                val mode = loadMode(i)
+                SetValue(count, load, rowIds()[i], right, mode)
+            }, repetitionMode = repetitionMode)
             ExerciseKind.DURATION -> Values(seconds = exactSeconds?.takeIf { durationInput(it) == minutes } ?: parseDuration(minutes))
             ExerciseKind.DISTANCE -> {
                 require(minutes.isBlank() || parseDuration(minutes) != null) { "请输入有效时长" }
@@ -128,17 +142,30 @@ import java.time.LocalDate
         return value
     }
     fun rowIds() = reps.indices.map { ids.getOrNull(it) ?: "draft:$it" }
+    fun right(index: Int) = rightReps.getOrNull(index) ?: reps[index]
+    fun loadMode(index: Int) = if (loads[index].isNotBlank()) LoadMode.EXTERNAL else loadModes.getOrNull(index) ?: LoadMode.UNSPECIFIED
+    fun withLoadMode(index: Int, mode: LoadMode) = copy(loadModes = reps.indices.map { if (it == index) mode else loadMode(it) },
+        loads = loads.mapIndexed { i, old -> if (i == index && mode != LoadMode.EXTERNAL) "" else old },
+        exactLoads = reps.indices.map { if (it == index && mode != LoadMode.EXTERNAL) null else exactLoads.getOrNull(it) })
+    fun withCountMode(mode: RepetitionMode) = if (mode == repetitionMode) this else copy(repetitionMode = mode, rightReps = if (mode == RepetitionMode.EACH_SIDE) reps.toList() else emptyList())
+    fun withRight(index: Int, text: String) = copy(rightReps = reps.indices.map { if (it == index) text else right(it) })
     fun append(index: Int? = null) = copy(reps = reps + (index?.let { reps[it] } ?: ""),
         loads = loads + (index?.let { loads[it] } ?: ""), ids = rowIds() + newId(),
-        exactLoads = reps.indices.map { exactLoads.getOrNull(it) } + index?.let { exactLoads.getOrNull(it) })
+        exactLoads = reps.indices.map { exactLoads.getOrNull(it) } + index?.let { exactLoads.getOrNull(it) },
+        rightReps = reps.indices.map { right(it) } + (index?.let { right(it) } ?: ""),
+        loadModes = reps.indices.map { loadMode(it) } + (index?.let { loadMode(it) } ?: loadMode(0)))
     fun remove(index: Int) = copy(reps = reps.filterIndexed { i, _ -> i != index }, loads = loads.filterIndexed { i, _ -> i != index },
-        ids = rowIds().filterIndexed { i, _ -> i != index }, exactLoads = reps.indices.filter { it != index }.map { exactLoads.getOrNull(it) })
+        ids = rowIds().filterIndexed { i, _ -> i != index }, exactLoads = reps.indices.filter { it != index }.map { exactLoads.getOrNull(it) },
+        rightReps = reps.indices.filter { it != index }.map { right(it) }, loadModes = reps.indices.filter { it != index }.map { loadMode(it) })
     fun copyRow(from: Int, to: Int) = copy(reps = reps.mapIndexed { i, old -> if (i == to) reps[from] else old },
         loads = loads.mapIndexed { i, old -> if (i == to) loads[from] else old },
-        exactLoads = reps.indices.map { if (it == to) exactLoads.getOrNull(from) else exactLoads.getOrNull(it) })
+        exactLoads = reps.indices.map { if (it == to) exactLoads.getOrNull(from) else exactLoads.getOrNull(it) },
+        rightReps = reps.indices.map { if (it == to) right(from) else right(it) }, loadModes = reps.indices.map { if (it == to) loadMode(from) else loadMode(it) })
     fun useSet(index: Int, set: SetValue, unit: WeightUnit) = copy(reps = reps.mapIndexed { i, old -> if (i == index) set.reps.toString() else old },
         loads = loads.mapIndexed { i, old -> if (i == index) set.loadGrams?.let { formatWeight(it, unit) }.orEmpty() else old },
-        exactLoads = reps.indices.map { if (it == index) set.loadGrams else exactLoads.getOrNull(it) })
+        exactLoads = reps.indices.map { if (it == index) set.loadGrams else exactLoads.getOrNull(it) },
+        rightReps = reps.indices.map { if (it == index) (set.rightReps ?: set.reps).toString() else right(it) },
+        loadModes = reps.indices.map { if (it == index) set.loadMode else loadMode(it) })
     companion object {
         fun from(values: Values?, unit: WeightUnit, scope: String = "") = ValuesDraft(
             reps = values?.sets?.takeIf { it.isNotEmpty() }?.map { it.reps.toString() } ?: listOf("10"),
@@ -148,25 +175,34 @@ import java.time.LocalDate
             ids = values?.sets?.takeIf { it.isNotEmpty() }?.mapIndexed { i, set -> set.id.ifBlank { "legacy:$scope:$i" } } ?: listOf("legacy:$scope:0"),
             exactLoads = values?.sets?.map { it.loadGrams }.orEmpty(),
             exactSeconds = values?.seconds,
+            repetitionMode = values?.repetitionMode ?: RepetitionMode.TOTAL,
+            rightReps = values?.sets?.map { (it.rightReps ?: it.reps).toString() }.orEmpty(),
+            loadModes = values?.sets?.map { it.loadMode }.orEmpty(),
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ValuesFields(kind: ExerciseKind, unit: WeightUnit, draft: ValuesDraft,
     completed: List<Int>? = null, onToggle: ((Int) -> Unit)? = null, enabled: Boolean = true, onChange: (ValuesDraft) -> Unit) {
     when (kind) {
         ExerciseKind.STRENGTH -> {
-            if (completed == null) Text("逐组填写 · 空白负重表示未设置，0 表示不额外负重", style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(draft.repetitionMode == RepetitionMode.TOTAL, { onChange(draft.withCountMode(RepetitionMode.TOTAL)) }, enabled = enabled, label = { Text("普通次数") })
+                FilterChip(draft.repetitionMode == RepetitionMode.EACH_SIDE, { onChange(draft.withCountMode(RepetitionMode.EACH_SIDE)) }, enabled = enabled, label = { Text("左右各计") })
+            }
+            Text(if (draft.repetitionMode == RepetitionMode.EACH_SIDE) "分别填写左右次数；切换到此模式时，右侧先带入左侧数值，请核对。旧记录不会自动换算。" else "原次数保持原意；如需区分左右，请主动选择左右各计并核对。", style = MaterialTheme.typography.bodySmall)
+            if (draft.loads.all(String::isBlank) && draft.reps.indices.any { draft.loadMode(it) != LoadMode.BODYWEIGHT }) TextButton(onClick = { onChange(draft.reps.indices.fold(draft) { current, index -> current.withLoadMode(index, LoadMode.BODYWEIGHT) }) }, enabled = enabled) { Text("全部设为自重") }
             draft.reps.forEachIndexed { index, value ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (completed != null) Checkbox(index in completed, { onToggle?.invoke(index) }, enabled = enabled,
                         modifier = Modifier.semantics { contentDescription = "完成第${index + 1}组" })
-                    OutlinedTextField(value, { text -> onChange(draft.copy(reps = draft.reps.mapIndexed { i, s -> if (i == index) text else s })) },
-                        enabled = enabled && completed?.contains(index) != true,
-                        label = { Text("${index + 1}组次数") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(draft.loads[index], { text -> onChange(draft.copy(loads = draft.loads.mapIndexed { i, s -> if (i == index) text else s })) },
-                        enabled = enabled && completed?.contains(index) != true,
-                        label = { Text("负重 · ${unit.label}") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    AdaptiveInputPair(first = { field -> OutlinedTextField(value, { text -> onChange(draft.copy(reps = draft.reps.mapIndexed { i, s -> if (i == index) text else s })) },
+                        enabled = enabled && completed?.contains(index) != true, label = { Text("${index + 1}组${if (draft.repetitionMode == RepetitionMode.EACH_SIDE) "左侧" else ""}次数") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = field) },
+                        second = { field -> if (draft.repetitionMode == RepetitionMode.EACH_SIDE) OutlinedTextField(draft.right(index), { onChange(draft.withRight(index, it)) },
+                            enabled = enabled && completed?.contains(index) != true, label = { Text("${index + 1}组右侧次数") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = field)
+                        else LoadField(draft, index, unit, enabled && completed?.contains(index) != true, field, onChange) })
+                    if (draft.repetitionMode == RepetitionMode.EACH_SIDE) LoadField(draft, index, unit, enabled && completed?.contains(index) != true, Modifier.fillMaxWidth(), onChange)
                     if (completed == null && draft.reps.size > 1) TextButton(onClick = { onChange(draft.remove(index)) }, modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 56.dp)) { Text("删") }
                 }
             }
@@ -181,6 +217,19 @@ import java.time.LocalDate
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
             DurationFields(draft.minutes, optional = true) { onChange(draft.copy(minutes = it, exactSeconds = null)) }
         }
+    }
+}
+
+@Composable internal fun LoadField(draft: ValuesDraft, index: Int, unit: WeightUnit, enabled: Boolean, modifier: Modifier = Modifier, onChange: (ValuesDraft) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Column(modifier) {
+        Box {
+            TextButton(onClick = { menu = true }, enabled = enabled) { Text("${index + 1}组 · ${draft.loadMode(index).label} ▾") }
+            DropdownMenu(menu, { menu = false }) { LoadMode.entries.forEach { mode -> DropdownMenuItem(text = { Text(mode.label) }, onClick = { onChange(draft.withLoadMode(index, mode)); menu = false }) } }
+        }
+        if (draft.loadMode(index) == LoadMode.EXTERNAL) OutlinedTextField(draft.loads[index], { text -> onChange(draft.copy(loads = draft.loads.mapIndexed { i, old -> if (i == index) text else old },
+            exactLoads = draft.reps.indices.map { if (it == index) null else draft.exactLoads.getOrNull(it) })) },
+            label = { Text("负重 · ${unit.label}") }, enabled = enabled, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -266,6 +315,8 @@ import java.time.LocalDate
                 FilterChip(status == s, { statusName = s.name }, label = { Text(label) })
             }
         }
+        if (draft.repetitionMode == RepetitionMode.EACH_SIDE && status == ExecutionStatus.DONE)
+            Text("保存为完成会确认所有组的左右两侧；只完成一侧请选进行中，再到训练模式逐侧确认。", style = MaterialTheme.typography.bodySmall)
         if (status == ExecutionStatus.SKIPPED) OutlinedTextField(reason, { reason = it }, label = { Text("跳过原因（可选）") }, modifier = Modifier.fillMaxWidth())
         if (status == ExecutionStatus.SKIPPED && activityClock.exerciseId == item.id)
             Text("保存跳过状态会清除该动作尚未填入的计时。", style = MaterialTheme.typography.bodySmall)

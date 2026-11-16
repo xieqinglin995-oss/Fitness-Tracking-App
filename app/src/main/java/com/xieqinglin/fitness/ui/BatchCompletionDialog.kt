@@ -28,6 +28,8 @@ import com.xieqinglin.fitness.presentation.FitnessViewModel
         Text(date, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         Text("未记录的项目按计划值完成；进行中的项目保留已填写的实际值。已完成和已跳过的项目不会被改动。",
             style = MaterialTheme.typography.bodyMedium)
+        if (eligible.any { (data.execution(it.id)?.actual ?: it.target).repetitionMode == RepetitionMode.EACH_SIDE })
+            Text("左右各计的项目会确认所有组的左右两侧。只完成一侧时，请取消勾选该项目，进入训练模式逐侧记录。", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("已选 ${valid.size} / ${eligible.size} 项", style = MaterialTheme.typography.titleSmall)
             TextButton(onClick = { selected = if (valid.size == eligible.size) emptyList() else eligible.map { it.id } }, enabled = !busy) {

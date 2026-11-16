@@ -130,11 +130,12 @@ class FitnessViewModel(application: Application) : AndroidViewModel(application)
     fun cancelRest() = setTimer(RestClock())
     fun finishRest() { setTimer(RestClock()); viewModelScope.launch { notices.send(Notice("休息结束，按自己的节奏继续")) } }
 
-    fun saveSession(date: String, item: Exercise, actual: Values, completed: List<Int>, finish: Boolean = false, note: String? = null, onSuccess: () -> Unit = {}) {
+    fun saveSession(date: String, item: Exercise, actual: Values, completed: List<Int>, finish: Boolean = false, note: String? = null,
+        leftIds: List<String> = emptyList(), rightIds: List<String> = emptyList(), onSuccess: () -> Unit = {}) {
         val done = finish || (item.kind == ExerciseKind.STRENGTH && completed.size == actual.sets.size)
         if (done) validateActivityTime(item, actual)
         action(if (done) "动作已完成" else "进度已保存", onSuccess = { if (done) { cancelRest(); if (activityState.value.exerciseId == item.id) clearActivity() }; onSuccess() }, notify = false) {
-            repository.saveExecution(date, item, actual, if (done) ExecutionStatus.DONE else ExecutionStatus.DRAFT, "", completed, note)
+            repository.saveExecution(date, item, actual, if (done) ExecutionStatus.DONE else ExecutionStatus.DRAFT, "", completed, note, leftIds, rightIds)
         }
     }
 

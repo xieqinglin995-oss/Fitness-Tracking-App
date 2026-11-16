@@ -11,11 +11,16 @@ fun now(): String = OffsetDateTime.now().toString()
 @Serializable enum class WeightUnit(val label: String) { KG("kg"), JIN("斤") }
 @Serializable enum class ExerciseKind(val label: String) { STRENGTH("次数型"), DURATION("时长型"), DISTANCE("距离型") }
 @Serializable enum class ExecutionStatus { DRAFT, DONE, SKIPPED }
-@Serializable data class SetValue(val reps: Int, val loadGrams: Long? = null, val id: String = "")
+@Serializable enum class RepetitionMode { TOTAL, EACH_SIDE }
+@Serializable enum class LoadMode(val label: String) { UNSPECIFIED("未填负重"), BODYWEIGHT("自重"), EXTERNAL("负重") }
+@Serializable data class SetValue(val reps: Int, val loadGrams: Long? = null, val id: String = "",
+    val rightReps: Int? = null,
+    val loadMode: LoadMode = if (loadGrams == null) LoadMode.UNSPECIFIED else LoadMode.EXTERNAL)
 @Serializable data class Values(
     val sets: List<SetValue> = emptyList(),
     val seconds: Double? = null,
     val kilometers: Double? = null,
+    val repetitionMode: RepetitionMode = RepetitionMode.TOTAL,
 )
 @Serializable data class WeightEntry(
     val id: String = newId(), val date: String, val grams: Long,
@@ -36,6 +41,7 @@ fun now(): String = OffsetDateTime.now().toString()
     val updatedAt: String = now(),
     val completedSets: List<Int> = if (kindSnapshot == ExerciseKind.STRENGTH && status == ExecutionStatus.DONE) actual.sets.indices.toList() else emptyList(),
     val completedSetIds: List<String>? = null, val note: String = "",
+    val leftCompletedSetIds: List<String> = emptyList(), val rightCompletedSetIds: List<String> = emptyList(),
 )
 @Serializable data class WorkoutTemplate(
     val id: String = newId(), val name: String, val exercises: List<Exercise>,

@@ -31,15 +31,21 @@ object Rules {
             ExerciseKind.STRENGTH -> {
                 require(value.sets.isNotEmpty() && value.sets.size <= 100) { "请输入 1–100 组数据" }
                 require(value.sets.all { (if (actual) it.reps >= 0 else it.reps > 0) && (it.loadGrams == null || it.loadGrams >= 0) }) { "次数须为${if (actual) "非负" else "正"}整数，负重不能小于 0" }
+                value.sets.forEach { set ->
+                    require(if (value.repetitionMode == RepetitionMode.EACH_SIDE) set.rightReps != null && (if (actual) set.rightReps >= 0 else set.rightReps > 0) else set.rightReps == null) { "每侧计数须分别填写左右次数，合计模式不能包含右侧字段" }
+                    require(if (set.loadMode == LoadMode.EXTERNAL) set.loadGrams != null else set.loadGrams == null) { "选择负重后须填写数值；自重和未填负重须留空" }
+                }
                 require(value.sets.map { it.id }.filter { it.isNotBlank() }.let { it.distinct().size == it.size }) { "训练组标识重复" }
                 require(value.sets.all { it.id.isBlank() } || value.sets.all { it.id.isNotBlank() }) { "训练组标识不完整" }
                 require(value.seconds == null && value.kilometers == null) { "次数型项目不能包含时长或距离字段" }
             }
             ExerciseKind.DURATION -> {
+                require(value.repetitionMode == RepetitionMode.TOTAL) { "有氧项目不能使用每侧计数" }
                 require(positive(value.seconds)) { "请输入有效时长（分钟）" }
                 require(value.sets.isEmpty() && value.kilometers == null) { "时长型项目字段不匹配" }
             }
             ExerciseKind.DISTANCE -> {
+                require(value.repetitionMode == RepetitionMode.TOTAL) { "有氧项目不能使用每侧计数" }
                 require(positive(value.kilometers)) { "请输入有效距离（km）" }
                 require(value.seconds == null || positive(value.seconds)) { "时长必须是有效数值" }
                 require(value.sets.isEmpty()) { "距离型项目不能包含组次字段" }
@@ -94,6 +100,15 @@ object Rules {
             it.completedSetIds?.let { ids ->
                 require(ids == it.completedSets.map { index -> it.actual.sets[index].id } && ids.all(String::isNotBlank)) { "确认组标识与实际不一致" }
             }
+            if (it.actual.repetitionMode == RepetitionMode.EACH_SIDE) {
+                val ids = it.actual.sets.map { set -> set.id }
+                require(ids.all(String::isNotBlank)) { "每侧记录须有稳定组标识" }
+                listOf(it.leftCompletedSetIds, it.rightCompletedSetIds).forEach { side ->
+                    require(side.distinct().size == side.size && side.all { id -> id in ids }) { "左右确认组标识不合法" }
+                }
+                require(it.completedSets.toSet() == ids.indices.filter { i -> ids[i] in it.leftCompletedSetIds && ids[i] in it.rightCompletedSetIds }.toSet()) { "整组完成须左右两侧均已确认" }
+            } else require(it.leftCompletedSetIds.isEmpty() && it.rightCompletedSetIds.isEmpty()) { "合计模式不能包含左右确认状态" }
+            require(it.status != ExecutionStatus.SKIPPED || (it.leftCompletedSetIds.isEmpty() && it.rightCompletedSetIds.isEmpty())) { "跳过项目不能包含左右确认状态" }
             timestamp(it.updatedAt)
         }
         unique(data.templates.map { it.id }, "模板")
@@ -122,15 +137,16 @@ fun formatDelta(grams: Double, unit: WeightUnit): String {
 
 fun formatNumber(number: Double): String = BigDecimal.valueOf(number).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
+fun SetValue.countLabel(mode: RepetitionMode): String = if (mode == RepetitionMode.EACH_SIDE) "左 $reps / 右 ${rightReps ?: 0} 次" else "$reps 次"
+fun SetValue.loadLabel(unit: WeightUnit): String = if (loadMode == LoadMode.EXTERNAL) "${formatWeight(requireNotNull(loadGrams), unit)} ${unit.label}" else loadMode.label
 fun Values.description(kind: ExerciseKind, unit: WeightUnit): String = when (kind) {
-    ExerciseKind.STRENGTH -> sets.mapIndexed { index, set -> "${index + 1}组 ${set.reps}次" + (set.loadGrams?.let { " × ${formatWeight(it, unit)} ${unit.label}" } ?: "") }.joinToString(" / ")
+    ExerciseKind.STRENGTH -> sets.mapIndexed { index, set -> "${index + 1}组 ${set.countLabel(repetitionMode)} · ${set.loadLabel(unit)}" }.joinToString(" / ")
     ExerciseKind.DURATION -> durationLabel(seconds ?: 0.0)
     ExerciseKind.DISTANCE -> "${formatNumber(kilometers ?: 0.0)} km" + (seconds?.let { " · ${durationLabel(it)}" } ?: "")
 }
 
 fun Values.summary(kind: ExerciseKind, unit: WeightUnit): String = when {
     kind != ExerciseKind.STRENGTH -> description(kind, unit)
-    sets.map { it.reps to it.loadGrams }.distinct().size == 1 -> "${sets.size} 组 × ${sets.first().reps} 次" +
-        (sets.first().loadGrams?.let { " · ${formatWeight(it, unit)} ${unit.label}" } ?: "")
-    else -> "${sets.size} 组 · ${sets.joinToString(" / ") { it.reps.toString() }} 次"
+    sets.map { listOf(it.reps, it.rightReps, it.loadGrams, it.loadMode) }.distinct().size == 1 -> "${sets.size} 组 × ${sets.first().countLabel(repetitionMode)} · ${sets.first().loadLabel(unit)}"
+    else -> "${sets.size} 组 · ${sets.joinToString(" / ") { it.countLabel(repetitionMode) }}"
 }

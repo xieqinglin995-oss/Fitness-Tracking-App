@@ -110,7 +110,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
                 screen.error != null -> Column(Modifier.padding(24.dp)) { ErrorText(screen.error); Button(onClick = vm::reload) { Text("重试读取") } }
                 !screen.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 tab == 0 -> TodayScreen(data, today, { openWeight(data.weights.find { it.date == today.toString() }) }, { tab = 2 }, { selectedDate = today.toString(); tab = 1 }, vm, busy,
-                    onExecute = { date, id -> executionDate = date; executionId = id }, onStartSession = { sessionDate = it })
+                    onExecute = { date, id -> executionDate = date; executionId = id }, onStartSession = { sessionDate = it },
+                    onWeightDate = { date -> openWeight(data.weights.find { it.date == date }, date) })
                 tab == 1 -> PlanScreen(data, selectedDate, { selectedDate = it }, today, vm, busy, onStartSession = { sessionDate = it })
                 tab == 2 -> TrendsScreen(data, today, { openWeight(it, it?.date ?: today.toString()) }, { selectedDate = it; tab = 1 }, vm)
                 tab == 3 -> SettingsScreen(data, vm, busy, { export.launch("fitness-$today.json") }, { import.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
@@ -131,7 +132,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
     }
 }
 
-@Composable private fun TodayScreen(data: FitnessData, today: LocalDate, onWeight: () -> Unit, onTrend: () -> Unit, onPlan: () -> Unit, vm: FitnessViewModel, busy: Boolean, onExecute: (String, String) -> Unit, onStartSession: (String) -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable private fun TodayScreen(data: FitnessData, today: LocalDate, onWeight: () -> Unit, onTrend: () -> Unit, onPlan: () -> Unit, vm: FitnessViewModel, busy: Boolean, onExecute: (String, String) -> Unit, onStartSession: (String) -> Unit, onWeightDate: (String) -> Unit) {
     val date = today.toString()
     val weight = data.weights.find { it.date == date }
     val latest = data.weights.maxByOrNull { it.date }
@@ -185,6 +187,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
             }
             }
         }
+        item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(1L to "昨天", 2L to "前天").forEach { (offset, label) ->
+                val target = today.minusDays(offset).toString()
+                TextButton(onClick = { onWeightDate(target) }, enabled = !busy) { Text(if (data.weights.any { it.date == target }) "编辑${label}体重" else "补录${label}体重") }
+            }
+        } }
         item { SectionCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -196,7 +204,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
             }
             if (plan?.exercises?.isNotEmpty() == true) {
                 val next = plan.exercises.firstOrNull { data.execution(it.id)?.status !in listOf(ExecutionStatus.DONE, ExecutionStatus.SKIPPED) }
-                if (next != null && data.execution(next.id) != null) Text("接着做 ${next.name} · 已确认 ${data.execution(next.id)?.completedSets?.size ?: 0} 组", style = MaterialTheme.typography.bodySmall)
+                if (next != null) data.execution(next.id)?.let { record -> Text("接着做 ${next.name} · " +
+                    if (record.actual.repetitionMode == RepetitionMode.EACH_SIDE) record.sideProgressLabel() else "已确认 ${record.completedSets.size} 组", style = MaterialTheme.typography.bodySmall) }
                 LinearProgressIndicator(progress = { done.toFloat() / plan.exercises.size }, modifier = Modifier.fillMaxWidth().height(6.dp))
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val start: @Composable (Modifier) -> Unit = { modifier ->

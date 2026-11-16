@@ -57,6 +57,8 @@ import kotlinx.serialization.encodeToString
     var saved by rememberSaveable(item.id) { mutableStateOf(text) }
     val draft = fitnessJson.decodeFromString<ValuesDraft>(text)
     var checks by rememberSaveable(item.id) { mutableStateOf(record?.completedSets.orEmpty().map { draft.rowIds()[it] }) }
+    var leftChecks by rememberSaveable(item.id) { mutableStateOf(record?.leftCompletedSetIds.orEmpty()) }
+    var rightChecks by rememberSaveable(item.id) { mutableStateOf(record?.rightCompletedSetIds.orEmpty()) }
     var note by rememberSaveable(item.id) { mutableStateOf(record?.note.orEmpty()) }
     var savedNote by rememberSaveable(item.id) { mutableStateOf(note) }
     var error by rememberSaveable(item.id) { mutableStateOf<String?>(null) }
@@ -64,6 +66,7 @@ import kotlinx.serialization.encodeToString
     var skipping by rememberSaveable { mutableStateOf(false) }
     var finishAll by rememberSaveable { mutableStateOf(false) }
     var summary by rememberSaveable { mutableStateOf(false) }
+    var editActual by rememberSaveable(item.id) { mutableStateOf(false) }
     val dirty = text != saved || note != savedNote
     val previous = data.previousExecution(item, date)
     val cue = data.settings.library.find { it.id == item.definitionId }?.cue
@@ -73,19 +76,32 @@ import kotlinx.serialization.encodeToString
     val scope = rememberCoroutineScope()
     fun edit(next: ValuesDraft) { text = fitnessJson.encodeToString(next); error = null }
     fun exit() { if (dirty) leaving = true else onExit() }
-    fun save(ids: List<String> = checks, finish: Boolean = false, after: () -> Unit = {}) {
+    fun save(ids: List<String> = checks, finish: Boolean = false, left: List<String> = leftChecks, right: List<String> = rightChecks, after: () -> Unit = {}) {
         try {
             val actual = draft.parse(item.kind, unit, actual = true)
-            val indices = draft.rowIds().mapIndexedNotNull { index, id -> index.takeIf { id in ids } }
+            val rows = draft.rowIds()
+            val savingLeft = if (draft.repetitionMode == RepetitionMode.EACH_SIDE) (if (finish) rows else left).filter { it in rows } else emptyList()
+            val savingRight = if (draft.repetitionMode == RepetitionMode.EACH_SIDE) (if (finish) rows else right).filter { it in rows } else emptyList()
+            val confirmed = if (draft.repetitionMode == RepetitionMode.EACH_SIDE) rows.filter { it in savingLeft && it in savingRight } else ids.filter { it in rows }
+            val indices = rows.mapIndexedNotNull { index, id -> index.takeIf { id in confirmed } }
             require(indices.all { draft.reps[it].isNotBlank() }) { "请先填写准备确认的组次数" }
+            require(rows.indices.all { (rows[it] !in savingLeft || draft.reps[it].isNotBlank()) && (rows[it] !in savingRight || draft.right(it).isNotBlank()) }) { "请先填写准备确认侧的次数" }
             val savingText = text; val savingNote = note
-            vm.saveSession(date, item, actual, indices, finish, savingNote) {
-                checks = ids; saved = savingText; savedNote = savingNote; after()
+            vm.saveSession(date, item, actual, indices, finish, savingNote, savingLeft, savingRight) {
+                checks = confirmed; leftChecks = savingLeft; rightChecks = savingRight; saved = savingText; savedNote = savingNote; after()
             }
             error = null
         } catch (e: IllegalArgumentException) { error = e.message }
     }
     BackHandler(onBack = ::exit)
+    LaunchedEffect(record?.updatedAt) {
+        if (!dirty && record != null) {
+            text = fitnessJson.encodeToString(ValuesDraft.from(record.actual, unit, item.id)); saved = text
+            val rows = fitnessJson.decodeFromString<ValuesDraft>(text).rowIds()
+            checks = record.completedSets.map { rows[it] }; leftChecks = record.leftCompletedSetIds; rightChecks = record.rightCompletedSetIds
+            note = record.note; savedNote = note
+        }
+    }
     LaunchedEffect(item.id) {
         val next = draft.rowIds().indexOfFirst { it !in checks }
         list.scrollToItem(if (item.kind == ExerciseKind.STRENGTH && next > 0) next + 2 else 0)
@@ -113,12 +129,31 @@ import kotlinx.serialization.encodeToString
                 if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
                 if (previous != null) Text("上次 ${previous.date} · ${previous.actual.summary(previous.kindSnapshot, unit)}", style = MaterialTheme.typography.bodySmall)
                 ExerciseGuideButton(item.name, item.kind, enabled = !busy)
+                if (item.kind == ExerciseKind.STRENGTH) TextButton(onClick = { if (dirty) error = "先保存当前输入，再调整计数与自重方式" else editActual = true }, enabled = !busy) { Text("计数与自重方式") }
                 ErrorText(error)
             } }
             if (item.kind == ExerciseKind.STRENGTH) {
                 items(draft.rowIds(), key = { it }) { id ->
                     val index = draft.rowIds().indexOf(id)
-                    TrainingSet(draft, index, id in checks, unit, options.loadStepGrams, previous?.actual?.sets?.getOrNull(index), busy,
+                    TrainingSet(draft, index, id in checks, id in leftChecks, id in rightChecks, unit, options.loadStepGrams,
+                        previous?.takeIf { it.actual.repetitionMode == draft.repetitionMode }?.actual?.sets?.getOrNull(index), busy,
+                        onSideCheck = { isLeft ->
+                            val current = if (isLeft) leftChecks else rightChecks
+                            val next = if (id in current) current - id else current + id
+                            val nextLeft = if (isLeft) next else leftChecks; val nextRight = if (isLeft) rightChecks else next
+                            val completesPair = id !in checks && id in nextLeft && id in nextRight
+                            save(left = nextLeft, right = nextRight) {
+                                keyboard?.hide()
+                                if (completesPair) {
+                                    if (options.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val following = draft.rowIds().indexOfFirst { it !in nextLeft || it !in nextRight }
+                                    if (following >= 0) {
+                                        if (options.restSeconds > 0) vm.startRest()
+                                        scope.launch { list.animateScrollToItem(following + 2) }
+                                    }
+                                }
+                            }
+                        },
                         onEdit = ::edit, onCheck = {
                             val next = if (id in checks) checks - id else checks + id
                             save(next) {
@@ -185,36 +220,44 @@ import kotlinx.serialization.encodeToString
         } catch (e: IllegalArgumentException) { error = e.message; skipping = false }
     }
     if (summary) SessionSummary(data, date, vm, busy, { summary = false }) { vm.cancelRest(); onExit() }
+    if (editActual) ExecutionForm(date, item, record, vm, unit, busy) { editActual = false }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun TrainingSet(draft: ValuesDraft, index: Int, checked: Boolean, unit: WeightUnit, step: Long, previous: SetValue?, busy: Boolean,
-    onEdit: (ValuesDraft) -> Unit, onCheck: () -> Unit) {
+@Composable private fun TrainingSet(draft: ValuesDraft, index: Int, checked: Boolean, leftChecked: Boolean, rightChecked: Boolean, unit: WeightUnit, step: Long, previous: SetValue?, busy: Boolean,
+    onSideCheck: (Boolean) -> Unit, onEdit: (ValuesDraft) -> Unit, onCheck: () -> Unit) {
     var tools by rememberSaveable(draft.rowIds()[index]) { mutableStateOf(false) }
     fun reps(value: String) = onEdit(draft.copy(reps = draft.reps.mapIndexed { i, old -> if (i == index) value else old }))
     fun load(value: String, exact: Long? = null) = onEdit(draft.copy(loads = draft.loads.mapIndexed { i, old -> if (i == index) value else old },
         exactLoads = draft.reps.indices.map { if (it == index) exact else draft.exactLoads.getOrNull(it) }))
     SectionCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked, { onCheck() }, enabled = !busy, modifier = Modifier.semantics { contentDescription = "完成第${index + 1}组" })
+            if (draft.repetitionMode == RepetitionMode.TOTAL) Checkbox(checked, { onCheck() }, enabled = !busy, modifier = Modifier.semantics { contentDescription = "完成第${index + 1}组" })
             Text("第 ${index + 1} 组", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (checked) Text("已确认", color = MaterialTheme.colorScheme.secondary)
-            else TextButton(onClick = { tools = !tools }, enabled = !busy, modifier = Modifier.semantics { contentDescription = "第${index + 1}组快捷填写" }) { Text(if (tools) "收起" else "快捷填写") }
+            else TextButton(onClick = { tools = !tools }, enabled = !busy && !leftChecked && !rightChecked, modifier = Modifier.semantics { contentDescription = "第${index + 1}组快捷填写" }) { Text(if (tools) "收起" else "快捷填写") }
         }
-        if (checked) Text("${draft.reps[index]} 次 · ${draft.loads[index].ifBlank { "未设置" }} ${unit.label}", style = MaterialTheme.typography.titleLarge)
+        if (draft.repetitionMode == RepetitionMode.EACH_SIDE) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(leftChecked, { onSideCheck(true) }, enabled = !busy, modifier = Modifier.semantics { contentDescription = "确认第${index + 1}组左侧" }); Text("左侧") }
+            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(rightChecked, { onSideCheck(false) }, enabled = !busy, modifier = Modifier.semantics { contentDescription = "确认第${index + 1}组右侧" }); Text("右侧") }
+        }
+        val loadLabel = if (draft.loadMode(index) == LoadMode.EXTERNAL) "${draft.loads[index]} ${unit.label}" else draft.loadMode(index).label
+        if (checked) Text((if (draft.repetitionMode == RepetitionMode.EACH_SIDE) "左 ${draft.reps[index]} / 右 ${draft.right(index)} 次" else "${draft.reps[index]} 次") + " · $loadLabel", style = MaterialTheme.typography.titleLarge)
         else {
             AdaptiveInputPair(first = { field ->
-                OutlinedTextField(draft.reps[index], { reps(it) }, label = { Text("${index + 1}组次数") }, singleLine = true, enabled = !busy,
+                OutlinedTextField(draft.reps[index], { reps(it) }, label = { Text("${index + 1}组${if (draft.repetitionMode == RepetitionMode.EACH_SIDE) "左侧" else ""}次数") }, singleLine = true, enabled = !busy && !leftChecked,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next), modifier = field)
             }, second = { field ->
-                OutlinedTextField(draft.loads[index], { load(it) }, label = { Text("负重 · ${unit.label}") }, singleLine = true, enabled = !busy,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done), modifier = field)
+                if (draft.repetitionMode == RepetitionMode.EACH_SIDE) OutlinedTextField(draft.right(index), { onEdit(draft.withRight(index, it)) }, label = { Text("${index + 1}组右侧次数") }, singleLine = true, enabled = !busy && !rightChecked,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done), modifier = field)
+                else LoadField(draft, index, unit, !busy, field, onEdit)
             })
-            if (tools) {
+            if (draft.repetitionMode == RepetitionMode.EACH_SIDE) LoadField(draft, index, unit, !busy && !leftChecked && !rightChecked, Modifier.fillMaxWidth(), onEdit)
+            if (tools && !leftChecked && !rightChecked) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { reps(((draft.reps[index].toIntOrNull() ?: 0) - 1).coerceAtLeast(0).toString()) }, enabled = !busy) { Text("次数 −1") }
                     TextButton(onClick = { val n = draft.reps[index].toIntOrNull() ?: 0; if (n < Int.MAX_VALUE) reps((n + 1).toString()) }, enabled = !busy) { Text("次数 +1") }
-                    listOf(-1, 1).forEach { direction -> TextButton(onClick = {
+                    if (draft.loadMode(index) == LoadMode.EXTERNAL) listOf(-1, 1).forEach { direction -> TextButton(onClick = {
                         val current = draft.exactLoads.getOrNull(index)?.takeIf { formatWeight(it, unit) == draft.loads[index] }
                             ?: runCatching { Rules.weight(draft.loads[index].ifBlank { "0" }, unit, true) }.getOrNull()
                         if (current != null && current < Long.MAX_VALUE - step) {

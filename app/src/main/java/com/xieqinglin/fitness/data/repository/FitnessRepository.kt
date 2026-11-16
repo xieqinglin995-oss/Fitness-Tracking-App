@@ -58,19 +58,32 @@ class FitnessRepository(private val database: FitnessDatabase, private val clock
                 data.settings.copy(library = definitions + ExerciseDefinition(exercise.definitionId, exercise.name, exercise.kind)) else data.settings)
     }
 
-    suspend fun saveExecution(date: String, item: Exercise, actual: Values, status: ExecutionStatus, reason: String, completedSets: List<Int>? = null, note: String? = null) = mutate { data ->
+    suspend fun saveExecution(date: String, item: Exercise, actual: Values, status: ExecutionStatus, reason: String, completedSets: List<Int>? = null, note: String? = null,
+        leftIds: List<String>? = null, rightIds: List<String>? = null) = mutate { data ->
         val savedItem = data.plan(date)?.exercises?.find { it.id == item.id }
         require(savedItem != null) { "项目已变更，请重新打开" }
         val old = data.execution(item.id)
+        val validIds = actual.sets.map { it.id }.toSet()
+        val sameMode = old?.actual?.repetitionMode == actual.repetitionMode
+        fun unchangedSide(id: String, right: Boolean): Boolean {
+            val before = old?.actual?.sets?.find { it.id == id } ?: return false
+            val after = actual.sets.find { it.id == id } ?: return false
+            return before.loadGrams == after.loadGrams && before.loadMode == after.loadMode &&
+                (if (right) before.rightReps == after.rightReps else before.reps == after.reps)
+        }
+        val sides = sideProgress(actual, status,
+            leftIds ?: if (sameMode) old?.leftCompletedSetIds.orEmpty().filter { it in validIds && unchangedSide(it, false) } else emptyList(),
+            rightIds ?: if (sameMode) old?.rightCompletedSetIds.orEmpty().filter { it in validIds && unchangedSide(it, true) } else emptyList())
         var record = Execution(old?.id ?: newId(), date, item.id, old?.nameSnapshot ?: item.name,
             old?.kindSnapshot ?: item.kind, old?.targetSnapshot ?: item.target, actual, status, reason,
             completedSets = when {
                 item.kind != ExerciseKind.STRENGTH || status == ExecutionStatus.SKIPPED -> emptyList()
                 status == ExecutionStatus.DONE -> actual.sets.indices.toList()
+                actual.repetitionMode == RepetitionMode.EACH_SIDE -> sides.completed
                 else -> (completedSets ?: if (old?.status == ExecutionStatus.DRAFT && (old.actual == actual ||
                     (old.actual.sets.all { it.id.isBlank() } && old.actual.copy(sets = old.actual.sets.map { it.copy(id = "") }) == actual.copy(sets = actual.sets.map { it.copy(id = "") })))) old.completedSets else emptyList())
                     .filter { it in actual.sets.indices }.distinct().sorted()
-            }, note = note ?: old?.note.orEmpty())
+            }, note = note ?: old?.note.orEmpty(), leftCompletedSetIds = sides.left, rightCompletedSetIds = sides.right)
         if (actual.sets.all { it.id.isNotBlank() }) record = record.copy(completedSetIds = record.completedSets.map { actual.sets[it].id })
         data.copy(executions = data.executions.filterNot { it.exerciseId == item.id } + record)
     }

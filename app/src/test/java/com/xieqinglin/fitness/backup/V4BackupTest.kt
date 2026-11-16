@@ -15,7 +15,7 @@ class V4BackupTest {
             settings = Settings(library = listOf(ExerciseDefinition("definition", "深蹲", item.kind, "座椅4档")),
                 sessions = listOf(SessionRecord(record.date, "2026-01-01T08:00:00+08:00", "部分结束")), sources = listOf(PlanSource(record.date, "template", "batch"))))
         val backup = BackupCodec.decode(BackupCodec.encode(data))
-        assertEquals(4, backup.schemaVersion); assertEquals(data, backup.data)
+        assertEquals(5, backup.schemaVersion); assertEquals(data, backup.data)
         assertEquals(1, backup.counts.definitions); assertEquals(1, backup.counts.sessions)
         val completed = TrainingCompletion.complete(data, record.date, setOf(item.id)).data
         assertEquals(listOf("a", "c"), completed.executions.single().completedSetIds)

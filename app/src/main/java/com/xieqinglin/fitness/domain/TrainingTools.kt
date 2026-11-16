@@ -46,10 +46,10 @@ data class ActivityClock(val exerciseId: String = "", val accrued: Long = 0, val
 
 data class TrainingReview(val days: Int, val strengthDays: Int, val cardioDays: Int, val sets: Int, val kilometers: Double, val seconds: Double)
 fun Execution.hasConfirmedActivity() = status != ExecutionStatus.SKIPPED &&
-    if (kindSnapshot == ExerciseKind.STRENGTH) completedSets.isNotEmpty() else status == ExecutionStatus.DONE && ((actual.seconds ?: 0.0) > 0 || (actual.kilometers ?: 0.0) > 0)
+    if (kindSnapshot == ExerciseKind.STRENGTH) completedSets.isNotEmpty() || leftCompletedSetIds.isNotEmpty() || rightCompletedSetIds.isNotEmpty() else status == ExecutionStatus.DONE && ((actual.seconds ?: 0.0) > 0 || (actual.kilometers ?: 0.0) > 0)
 fun FitnessData.review(from: LocalDate, to: LocalDate): TrainingReview {
     val actual = executions.filter { it.status != ExecutionStatus.SKIPPED && it.date in from.toString()..to.toString() }
-    val strength = actual.filter { it.kindSnapshot == ExerciseKind.STRENGTH && it.completedSets.isNotEmpty() }
+    val strength = actual.filter { it.kindSnapshot == ExerciseKind.STRENGTH && it.hasConfirmedActivity() }
     val cardio = actual.filter { it.kindSnapshot != ExerciseKind.STRENGTH && it.hasConfirmedActivity() }
     return TrainingReview((strength + cardio).map { it.date }.distinct().size, strength.map { it.date }.distinct().size,
         cardio.map { it.date }.distinct().size, strength.sumOf { it.completedSets.size }, cardio.sumOf { it.actual.kilometers ?: 0.0 }, cardio.sumOf { it.actual.seconds ?: 0.0 })
@@ -59,6 +59,8 @@ object RepeatingPlans {
     fun updateFuture(data: FitnessData, batch: String, template: WorkoutTemplate, selected: Set<String>, today: LocalDate = LocalDate.now()): FitnessData {
         require(batch.isNotBlank() && selected.isNotEmpty()) { "请选择要更新的日期" }
         require(selected.all { day -> day >= today.toString() && data.settings.sources.any { it.batchId == batch && it.date == day } && data.plan(day) != null }) { "只能更新本批次未来计划" }
+        val sourceTemplates = selected.map { day -> data.settings.sources.first { it.date == day && it.batchId == batch }.templateId }.distinct()
+        require(sourceTemplates.size == 1 && sourceTemplates.single() != WeeklySchedules.REST) { "每次只更新同一个来源模板的日期，休息日保持原样" }
         return selected.sorted().fold(data) { result, date ->
             require(result.plan(date)!!.exercises.none { result.execution(it.id) != null }) { "$date 已有实际记录" }
             val next = PlanOperations.apply(result, date, template.exercises, template.name, ConflictChoice.REPLACE)

@@ -29,13 +29,13 @@ object BackupCodec {
     const val MAX_BYTES = 32 * 1024 * 1024
     fun counts(data: FitnessData) = RecordCounts(data.weights.size, data.plans.size, data.executions.size, data.templates.size,
         data.settings.library.size, data.settings.sessions.size, data.settings.sources.size)
-    fun encode(data: FitnessData): String = fitnessJson.encodeToString(Backup(4, now(), counts(data), data))
+    fun encode(data: FitnessData): String = fitnessJson.encodeToString(Backup(5, now(), counts(data), data))
 
     fun decode(text: String, today: LocalDate = LocalDate.now(), allowFutureHistory: Boolean = false): Backup {
         require(text.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "备份文件不能超过 32 MB" }
         var root = fitnessJson.parseToJsonElement(text).jsonObject
         val version = root["schemaVersion"]?.jsonPrimitive?.intOrNull
-        require(version in 1..4) { "备份版本不兼容，支持 schemaVersion 1 至 4" }
+        require(version in 1..5) { "备份版本不兼容，支持 schemaVersion 1 至 5" }
         if (version == 1) {
             val data = requireNotNull(root["data"]).jsonObject
             val settings = requireNotNull(data["settings"]).jsonObject
@@ -58,11 +58,26 @@ object BackupCodec {
         }
         val backup = fitnessJson.decodeFromJsonElement(Backup.serializer(), root)
         val normalized = fitnessJson.parseToJsonElement(fitnessJson.encodeToString(backup))
-        checkTypes(root, if (version != 4) legacyShape(normalized) else normalized)
+        val shape = if (version!! < 5) beforeV5(normalized) else normalized
+        checkTypes(root, if (version < 4) legacyShape(shape) else shape)
         OffsetDateTime.parse(backup.exportedAt)
         Rules.validate(backup.data, today, allowFutureHistory)
         require(backup.counts == counts(backup.data)) { "备份记录数量校验失败" }
         return backup
+    }
+
+    private fun beforeV5(element: JsonElement): JsonElement = when (element) {
+        is JsonArray -> JsonArray(element.map(::beforeV5))
+        is JsonObject -> {
+            val removed = when {
+                "reps" in element -> setOf("rightReps", "loadMode")
+                "sets" in element -> setOf("repetitionMode")
+                "actual" in element -> setOf("leftCompletedSetIds", "rightCompletedSetIds")
+                else -> emptySet()
+            }
+            JsonObject(element.filterKeys { it !in removed }.mapValues { beforeV5(it.value) })
+        }
+        else -> element
     }
 
     // Only fields introduced in v4 may be defaulted for older files. All original keys remain mandatory.

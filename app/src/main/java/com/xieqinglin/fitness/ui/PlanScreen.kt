@@ -52,6 +52,7 @@ import kotlinx.serialization.encodeToString
         ExerciseGuideButton(item.name, item.kind, enabled = !busy)
         if (item.note.isNotBlank()) Text(item.note, style = MaterialTheme.typography.bodySmall)
         if (record != null) {
+            if (record.sideProgressLabel().isNotBlank()) Text(record.sideProgressLabel(), style = MaterialTheme.typography.bodySmall)
             val actualLabel = if (record.status == ExecutionStatus.DRAFT && record.kindSnapshot == ExerciseKind.STRENGTH)
                 "已确认 ${record.completedSets.size} / ${record.actual.sets.size} 组 · 草稿 ${record.actual.summary(record.kindSnapshot, unit)}"
                 else "实际  ${record.actual.summary(record.kindSnapshot, unit)}"
@@ -85,6 +86,7 @@ import kotlinx.serialization.encodeToString
     var restConfirm by rememberSaveable { mutableStateOf(false) }
     var templatesOpen by rememberSaveable { mutableStateOf(false) }
     var repeatPlan by rememberSaveable { mutableStateOf(false) }
+    var weeklyPlan by rememberSaveable { mutableStateOf(false) }
     var updateBatch by rememberSaveable { mutableStateOf(false) }
     var dateList by rememberSaveable { mutableStateOf(false) }
     var templateSave by rememberSaveable { mutableStateOf(false) }
@@ -164,8 +166,8 @@ import kotlinx.serialization.encodeToString
                 enabled = !busy && TrainingCompletion.eligible(data, date).isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.DoneAll, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("批量完成")
             }
-            Row { TextButton(onClick = { repeatPlan = true }, enabled = !busy) { Text("周期排期") }; TextButton(onClick = { dateList = true }) { Text("大字日期列表") } }
-            if (!data.settings.sources.find { it.date == date }?.batchId.isNullOrBlank()) TextButton(onClick = { updateBatch = true }, enabled = !busy) { Text("预览更新本批未来目标") }
+            FlowRow { TextButton(onClick = { weeklyPlan = true }, enabled = !busy) { Text("组合周排期") }; TextButton(onClick = { repeatPlan = true }, enabled = !busy) { Text("单模板排期") }; TextButton(onClick = { dateList = true }) { Text("大字日期列表") } }
+            if (data.settings.sources.any { it.date == date && it.batchId.isNotBlank() && it.templateId != WeeklySchedules.REST }) TextButton(onClick = { updateBatch = true }, enabled = !busy) { Text("预览更新本批未来目标") }
             if (plan?.exercises?.isNotEmpty() == true && date <= today.toString()) Button(onClick = { onStartSession(date) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Outlined.PlayArrow, null); Text("进入训练模式")
             }
@@ -209,6 +211,7 @@ import kotlinx.serialization.encodeToString
     }
     if (templatesOpen) TemplateManager(data, date, vm, busy) { templatesOpen = false }
     if (repeatPlan) RepeatPlanDialog(data, vm, busy) { repeatPlan = false }
+    if (weeklyPlan) WeeklyScheduleDialog(data, vm, busy) { weeklyPlan = false }
     if (updateBatch) UpdateBatchDialog(data, date, vm, busy) { updateBatch = false }
     if (dateList) FormDialog("选择日期", busy, { dateList = false }) {
         (-7L..7L).forEach { offset -> val day = selected.plusDays(offset)
