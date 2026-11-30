@@ -11,6 +11,70 @@ import org.junit.Rule
 import org.junit.Test
 
 class WeightFlowTest {
+    @Test fun reopeningWeeklyScheduleCanActuallyChangeThisWeeksUnstartedTraining() {
+        val today = java.time.LocalDate.now()
+        val run = Exercise(name = "跑步", kind = ExerciseKind.DURATION, target = Values(seconds = 1800.0))
+        val squat = Exercise(name = "深蹲", kind = ExerciseKind.STRENGTH, target = Values(sets = listOf(SetValue(12))))
+        val templates = listOf(WorkoutTemplate(name = "有氧模板", exercises = listOf(run)), WorkoutTemplate(name = "力量模板", exercises = listOf(squat)))
+        val originalPlan = DailyPlan(date = today.toString(), exercises = listOf(run))
+        val actual = Execution(date = today.toString(), exerciseId = run.id, nameSnapshot = run.name, kindSnapshot = run.kind, targetSnapshot = run.target, actual = run.target, status = ExecutionStatus.DRAFT)
+        val repo = (compose.activity.application as FitnessApplication).repository
+        runBlocking { repo.mutate { FitnessData(plans = listOf(originalPlan), executions = listOf(actual), templates = templates) } }
+        compose.onNodeWithText("计划").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("组合周排期").fetchSemanticsNodes().isNotEmpty() }
+        fun openWeek() {
+            // A database write can finish before the previous dialog's success callback dismisses it.
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("确认生成组合周计划").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("组合周安排已保存").fetchSemanticsNodes().isEmpty() }
+            compose.onNode(hasText("组合周排期") and hasClickAction()).performScrollTo().performClick()
+            compose.onNodeWithText("套用跑步＋力量交替示例").performScrollTo().performClick()
+            compose.onNodeWithText("续排 1 周").performScrollTo().performClick()
+        }
+        openWeek()
+        compose.onNodeWithText("预览组合日期").performScrollTo().performClick()
+        compose.onNodeWithText("确认生成组合周计划").performScrollTo().performClick()
+        compose.waitUntil(10_000) { runBlocking { repo.snapshot().plans.size == 7 } }
+        val first = runBlocking { repo.snapshot() }
+        openWeek()
+        val changedDate = today.plusDays(1)
+        val weekday = changedDate.dayOfWeek.value
+        val newTemplate = if (weekday in listOf(1, 3, 5)) templates[1] else templates[0]
+        compose.onNodeWithTag("weekly-slot-$weekday").performScrollTo().performClick()
+        compose.onAllNodesWithText(newTemplate.name).onLast().performClick()
+        compose.onNodeWithText("预览组合日期").performScrollTo().performClick()
+        compose.onNodeWithText("新增 0 天 · 更新 0 天 · 保留 7 天").assertExists()
+        compose.onNodeWithText("确认生成组合周计划").assertIsNotEnabled()
+        compose.onNodeWithText("更新所有未开始安排").performScrollTo().performClick()
+        compose.onNodeWithText("新增 0 天 · 更新 1 天 · 保留 6 天").assertExists()
+        compose.onNodeWithText("确认生成组合周计划").performScrollTo()
+        captureV14("weekly-reapply")
+        compose.onNodeWithText("确认生成组合周计划").performClick()
+        compose.waitUntil(10_000) { runBlocking { repo.snapshot().plan(changedDate.toString())?.name == newTemplate.name } }
+        val after = runBlocking { repo.snapshot() }
+        org.junit.Assert.assertEquals(actual, after.executions.single())
+        first.plans.filter { it.date != changedDate.toString() }.forEach { org.junit.Assert.assertEquals(it, after.plan(it.date)) }
+        org.junit.Assert.assertEquals(7, after.plans.size)
+    }
+
+    @Test fun identicalWeeklySelectionStaysOpenAndCannotPretendToSave() {
+        val today = java.time.LocalDate.now()
+        val run = WorkoutTemplate(name = "有氧模板", exercises = listOf(Exercise(name = "跑步", kind = ExerciseKind.DURATION, target = Values(seconds = 1800.0))))
+        val strength = WorkoutTemplate(name = "力量模板", exercises = listOf(Exercise(name = "深蹲", kind = ExerciseKind.STRENGTH, target = Values(sets = listOf(SetValue(12))))))
+        val slots = (1..7).associateWith { if (it == 7) WeeklySchedules.REST else if (it % 2 == 1) run.id else strength.id }
+        val before = WeeklySchedules.apply(FitnessData(templates = listOf(run, strength)), today, today.plusDays(6), slots, emptyMap(), "first", today)
+        val repo = (compose.activity.application as FitnessApplication).repository
+        runBlocking { repo.mutate { before } }
+        compose.onNodeWithText("计划").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("组合周排期").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("组合周排期").performScrollTo().performClick()
+        compose.onNodeWithText("套用跑步＋力量交替示例").performScrollTo().performClick()
+        compose.onNodeWithText("续排 1 周").performScrollTo().performClick()
+        compose.onNodeWithText("预览组合日期").performScrollTo().performClick()
+        compose.onNodeWithText("所选安排已一致，或日期已有实际记录；无需重复生成。").assertExists()
+        compose.onNodeWithText("确认生成组合周计划").assertIsNotEnabled()
+        compose.onNodeWithText("更新所有未开始安排").assertIsNotEnabled()
+        org.junit.Assert.assertEquals(before, runBlocking { repo.snapshot() })
+    }
     private fun captureV14(name: String) {
         compose.waitForIdle()
         // UiAutomation captures SurfaceFlinger; allow the rendered frame to catch up with layout.

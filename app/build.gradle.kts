@@ -19,8 +19,8 @@ android {
         applicationId = "com.xieqinglin.fitness"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("appVersionCode").orElse("9").get().toInt()
-        versionName = "1.4.0"
+        versionCode = providers.gradleProperty("appVersionCode").orElse("10").get().toInt()
+        versionName = "1.4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

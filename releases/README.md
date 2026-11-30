@@ -1,8 +1,10 @@
 # 安装包
 
-当前版本为 `fitness-1.4.0.apk`，App 名称为“好好健身”，个人自用签名 Release APK，包名 `com.xieqinglin.fitness`，版本 `1.4.0` / `versionCode 9`，最低 Android 8.0。
+当前版本为 `fitness-1.4.1.apk`，App 名称为“好好健身”，个人自用签名 Release APK，包名 `com.xieqinglin.fitness`，版本 `1.4.1` / `versionCode 10`，最低 Android 8.0。
 
-下载 [fitness-1.4.0.apk](fitness-1.4.0.apk) 后通过安卓系统安装。保持原包名和签名，可直接覆盖原正式版本，保留记录。安装前建议导出备份，不要先卸载旧版。文件 SHA-256 与签名证书指纹记录在 `SHA256SUMS.txt`。
+下载 [fitness-1.4.1.apk](fitness-1.4.1.apk) 后通过安卓系统安装。保持原包名和签名，可直接覆盖原正式版本，保留记录。安装前建议导出备份，不要先卸载旧版。文件 SHA-256 与签名证书指纹记录在 `SHA256SUMS.txt`。
+
+V1.4.1 修复再次组合周排期时全部保留却提示成功的问题：可批量更新未开始安排，预览显示实际变化，零变化时不提交。备份仍为 v5，Room 仍为 schema 2；旧版 [fitness-1.4.0.apk](fitness-1.4.0.apk) 归档。
 
 V1.4 新增左右计数、组合周排期、昨天／前天补录与明确的自重方式；详见 [V1.4 实现与验收](../docs/V1.4实现与验收.md)。旧版 [fitness-1.3.1.apk](fitness-1.3.1.apk) 继续归档。
 

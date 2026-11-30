@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.xieqinglin.fitness.domain.*
 import com.xieqinglin.fitness.presentation.FitnessViewModel
@@ -23,6 +24,9 @@ import java.time.LocalDate
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val batch = rememberSaveable { newId() }
     val rows = runCatching { WeeklySchedules.preview(data, LocalDate.parse(start), LocalDate.parse(end), slots) }.getOrNull()
+    val selections = choices.mapValues { ConflictChoice.valueOf(it.value) }
+    val changes = rows?.let { WeeklySchedules.changes(data, it, selections, batch) }
+    val canUpdate = rows.orEmpty().any { data.plan(it.date) != null && !WeeklySchedules.hasActual(data, it.date) && !WeeklySchedules.unchanged(data, it) }
     fun reset() { preview = false; choices = emptyMap(); error = null }
     FormDialog("组合周排期", busy, onDismiss, dirty = slots.isNotEmpty()) {
         Text("把跑步、力量和休息安排在同一张周表中，再一起续排。只生成今天及以后的日期，默认保留已有安排。", style = MaterialTheme.typography.bodySmall)
@@ -37,7 +41,7 @@ import java.time.LocalDate
                 Text(label, Modifier.width(48.dp))
                 Box(Modifier.weight(1f)) {
                     val current = slots[i + 1]
-                    OutlinedButton(onClick = { menu = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { menu = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("weekly-slot-${i + 1}")) {
                         Text(if (current == WeeklySchedules.REST) "休息日" else data.templates.find { it.id == current }?.name ?: "不安排")
                     }
                     DropdownMenu(menu, { menu = false }) {
@@ -66,15 +70,25 @@ import java.time.LocalDate
                 .onSuccess { preview = true; error = null }.onFailure { error = it.message ?: "请核对排期" }
         }, enabled = !busy) { Text("预览组合日期") }
         else {
-            Text("${rows?.size ?: 0} 个日期 · 冲突默认保留 · 已有实际的日期受到保护", style = MaterialTheme.typography.titleSmall)
+            Text(changes?.label().orEmpty(), style = MaterialTheme.typography.titleSmall)
+            if ((changes?.protected ?: 0) > 0) Text("${changes!!.protected} 天已有实际记录，仅保留原安排。", style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { choices = WeeklySchedules.updateChoices(data, rows.orEmpty()).mapValues { it.value.name }; error = null }, enabled = !busy && canUpdate) { Text("更新所有未开始安排") }
+                TextButton(onClick = { choices = emptyMap(); error = null }, enabled = !busy && choices.isNotEmpty()) { Text("保留所有已有安排") }
+            }
+            if (changes?.totalChanges == 0) Text(
+                if (canUpdate) "没有待修改的日期：已有安排均被保留。可选择更新所有未开始安排，或逐日选择替换。"
+                else "所选安排已一致，或日期已有实际记录；无需重复生成。", style = MaterialTheme.typography.bodySmall)
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(rows.orEmpty(), key = { it.date }) { day ->
                     val existing = data.plan(day.date)
                     val protected = existing?.exercises.orEmpty().any { data.execution(it.id) != null }
                     Column {
                         Text("${day.date} · ${day.label}")
-                        Text(if (existing == null) "新建" else if (protected) "已有实际记录，仅保留原安排" else "已有：${if (existing.rest) "休息日" else existing.name}", style = MaterialTheme.typography.bodySmall)
-                        if (existing != null && !protected) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val same = WeeklySchedules.unchanged(data, day)
+                        val replace = selections[day.date] == ConflictChoice.REPLACE
+                        Text(when { existing == null -> "将新建"; protected -> "已有实际记录，仅保留原安排"; same -> "安排已一致，保留原项目"; replace -> "将更新原安排：${if (existing.rest) "休息日" else existing.name}"; else -> "保留原安排：${if (existing.rest) "休息日" else existing.name}" }, style = MaterialTheme.typography.bodySmall)
+                        if (existing != null && !protected && !same) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(ConflictChoice.SKIP to "保留原安排", ConflictChoice.REPLACE to "替换此日期").forEach { (choice, label) ->
                                 FilterChip((choices[day.date] ?: "SKIP") == choice.name, { choices = choices + (day.date to choice.name) }, label = { Text(label) }, enabled = !busy)
                             }
@@ -82,7 +96,11 @@ import java.time.LocalDate
                     }
                 }
             }
-            Button(onClick = { vm.change("组合周计划已生成", onDismiss) { current -> WeeklySchedules.apply(current, LocalDate.parse(start), LocalDate.parse(end), slots, choices.mapValues { ConflictChoice.valueOf(it.value) }, batch) } }, enabled = !busy && !rows.isNullOrEmpty()) { Text("确认生成组合周计划") }
+            Button(onClick = { vm.change("组合周安排已保存", onDismiss) { current ->
+                val next = WeeklySchedules.apply(current, LocalDate.parse(start), LocalDate.parse(end), slots, selections, batch)
+                require(next != current) { "安排没有变化，请重新预览并选择需要更新的日期" }
+                next
+            } }, enabled = !busy && !rows.isNullOrEmpty() && (changes?.totalChanges ?: 0) > 0) { Text("确认生成组合周计划") }
         }
         TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }
     }
